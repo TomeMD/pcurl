@@ -1,0 +1,42 @@
+name: Build pcurl Binary
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  build-linux:
+    name: Compile on Ubuntu
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout Code
+      uses: actions/checkout@v4
+
+    - name: Install System Dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y libcurl4-openssl-dev build-essential
+
+    - name: Compile with Makefile
+      run: make
+
+    - name: Verify Binary Creation
+      run: |
+        if [ ! -f bin/pcurl ]; then
+          echo "Error: Binary was not generated successfully."
+          exit 1
+        fi
+
+    - name: Run Integration Tests
+      run: |
+        chmod +x tests/test_pcurl.sh
+        bash tests/test_pcurl.sh
+
+    - name: Upload Compiled Binary Artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: pcurl-ubuntu-latest
+        path: bin/pcurl
