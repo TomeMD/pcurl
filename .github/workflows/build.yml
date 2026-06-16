@@ -1,4 +1,4 @@
-name: Build pcurl Binary
+name: Build pcurl + Test
 
 on:
   push:
