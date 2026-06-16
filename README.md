@@ -16,7 +16,7 @@ pcurl/
 │   └── test_pcurl.sh        # Automated integration tests
 ├── Makefile                 # Build and installation automation rules
 ├── README.md                # Project documentation
-└── LICENSE                  # Non-commercial license terms
+└── LICENSE                  # License terms
 ```
 
 
@@ -25,17 +25,17 @@ pcurl/
 
 ### Dependencies
 
-- A C compiler (gcc or clang)
-- libcurl development libraries (libcurl4-openssl-dev on Debian/Ubuntu-based systems)
-- POSIX threads support (pthread)
+- A C compiler (`gcc` or `clang`)
+- libcurl development libraries (`libcurl4-openssl-dev` on Debian/Ubuntu-based systems)
+- POSIX threads support (`pthread`)
 
 ### Building and Installing
-To build the binary locally with Level 3 compiler optimizations (-O3), clone the repository and run:
+To build the binary locally, clone the repository and run:
 
 ```shell
 make
 ```
-To install the executable system-wide (defaults to /usr/local/bin):
+To install the executable system-wide (defaults to `/usr/local/bin`):
 
 ```shell
 sudo make install
@@ -60,7 +60,7 @@ pcurl "https://archive.apache.org/dist/hadoop/core/hadoop-2.9.2/hadoop-2.9.2.tar
 
 `pcurl` has been compared against single-thread traditional `curl` and the ultra fast download utility `aria2c`. You can perform the same comparison on your machine by running the script `./tests/benchmark.sh`. Make sure to have both [curl](https://curl.se/docs/install.html) and [aria2c](https://github.com/aria2/aria2) installed before running the benchmark. This benchmark was run in a machine with the following hardware and software specifications:
 
-|                   |                               |
+| Feature           | Description                   |
 | ----------------- | ----------------------------- |
 | **CPU Model**     | Intel Core i9-12900K          |
 | **Cores/Threads** | 16/24 (8 P-cores + 8 E-cores) |
@@ -69,7 +69,7 @@ pcurl "https://archive.apache.org/dist/hadoop/core/hadoop-2.9.2/hadoop-2.9.2.tar
 | **Network**       | 1 Gbps                        |
 | **OS/Kernel**     | Ubuntu 24.04.4 / 6.8.0        |
 
-The following results were obtained
+The following results were obtained:
 
 | Configuration                     | Time (s)    |
 | --------------------------------- | ----------- |
@@ -96,4 +96,5 @@ The following results were obtained
 | **pcurl (192 threads)**           | **13.709s** |
 | **pcurl (384 threads)**           | **8.886s**  |
 
-It can be seen that `pcurl` outperforms `aria2c` performance, even when the same number of threads/connections is used (1.27 speedup).
+It can be seen that `pcurl` outperforms `aria2c` performance, even when the same number of threads/connections is used (x1.27 speedup over the best `aria2c` configuration). Moreover, the best `pcurl` configuration (384 threads) achieves a speedup of x2.25 compared to the best `aria2c` configuration.
+
