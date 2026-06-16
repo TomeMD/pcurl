@@ -11,7 +11,7 @@ fi
 
 TEST_URL="https://proof.ovh.net/files/1Gb.dat"
 OUTPUT_FILE="benchmark_test.dat"
-COOLDOWN_TIME=60
+COOLDOWN_TIME=300
 
 echo "Running performance benchmarks. This may take several minutes..."
 echo "Target URL: $TEST_URL"
@@ -29,10 +29,14 @@ measure_time() {
     
     # Remove file if exists
     rm -f "$OUTPUT_FILE"
+
+    sleep "${COOLDOWN_TIME}" # Big sleep to cooldown server
     
     # Run command and capture only the real execution time
     local t
     t=$({ TIMEFORMAT="%R"; time "${CMD[@]}" >/dev/null 2>&1; } 2>&1)
+
+    # TODO: Verify file size is OK??
     
     printf "| %-40s | %-15s |\n" "${CONFIG_NAME}" "${t}s"
     
@@ -43,7 +47,6 @@ measure_time() {
 # 1. Test curl (Single thread)
 if command -v curl &> /dev/null; then
     measure_time "curl (single thread)" curl -s -o "$OUTPUT_FILE" "$TEST_URL"
-    sleep "${COOLDOWN_TIME}" # Big sleep to cooldown server
 else
     printf "| %-40s | %-15s |\n" "curl (single thread)" "Not installed"
 fi
@@ -53,7 +56,6 @@ if command -v aria2c &> /dev/null; then
     for NUM_CONS in 1 2 4 8 16; do
         for ALLOC in falloc prealloc trunc; do
             measure_time "aria2c (${NUM_CONS} connections, ${ALLOC})" aria2c -q -x "${NUM_CONS}" -s "${NUM_CONS}" --file-allocation="${ALLOC}" -d . -o "${OUTPUT_FILE}" "${TEST_URL}"
-            sleep "${COOLDOWN_TIME}" # Big sleep to cooldown server
         done
     done
 else
@@ -65,14 +67,12 @@ CORES=$(nproc)
 
 # If the number of cores is greater than 16 (max aria2c connections), perform at least one test with 16 connections for a similar comparison
 if [[ "${CORES}" -gt "16" ]]; then
-    measure_time "pcurl (16 threads)" "${PCURL_BIN}" -u "${URL}" -o "${OUTPUT_FILE}" -c "16" -s
-    sleep "${COOLDOWN_TIME}" # Big sleep to cooldown server
+    measure_time "pcurl (16 threads)" "${PCURL_BIN}" -u "${TEST_URL}" -o "${OUTPUT_FILE}" -c "16" -s
 fi
 
 for MULTIPLIER in 1 2 4 8 16; do
     CHUNKS=$(( CORES * MULTIPLIER ))
-    measure_time "pcurl ($CHUNKS threads)" "${PCURL_BIN}" -u "${URL}" -o "${OUTPUT_FILE}" -c "${CHUNKS}" -s
-    sleep "${COOLDOWN_TIME}" # Big sleep to cooldown server
+    measure_time "pcurl ($CHUNKS threads)" "${PCURL_BIN}" -u "${TEST_URL}" -o "${OUTPUT_FILE}" -c "${CHUNKS}" -s
 done
 
 echo ""
