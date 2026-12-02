@@ -78,17 +78,103 @@ void print_usage(const char *prog_name) {
 }
 
 
-// Callback to verify if the server accept specifying byte ranges to download (Case-Insensitive)
+// Callback to read the headers of the server (Case-Insensitive): whether it accepts byte ranges (Accept-Ranges) and,
+// in the answer to a range request, the size of the file (Content-Range: bytes 0-0/<size>)
 size_t header_callback(char *buffer, size_t size, size_t nitems, void *userdata) {
     size_t total = size * nitems;
-    int *accepts_ranges = (int *)userdata;
+    ServerInfo *info = (ServerInfo *)userdata;
 
-    if (strncasecmp(buffer, "Accept-Ranges:", 14) == 0) {
-        if (strcasestr(buffer, "bytes") != NULL) {
-            *accepts_ranges = 1;
+    // libcurl does not end the header with '\0': copy it to use string functions safely
+    char header[256];
+    size_t len = total < sizeof(header) - 1 ? total : sizeof(header) - 1;
+    memcpy(header, buffer, len);
+    header[len] = '\0';
+
+    if (strncasecmp(header, "Accept-Ranges:", 14) == 0) {
+        if (strcasestr(header, "bytes") != NULL) {
+            info->accepts_ranges = 1;
+        }
+    } else if (strncasecmp(header, "Content-Range:", 14) == 0) {
+        const char *slash = strchr(header, '/');
+        if (slash) {
+            long long file_size = strtoll(slash + 1, NULL, 10); // "*" (unknown size) gives 0
+            if (file_size > 0) {
+                info->file_size = (curl_off_t)file_size;
+            }
         }
     }
     return total;
+}
+
+
+// Callback for the body of the range request: it only expects the first byte of the file, so it stops the transfer
+// if the server sends more (it ignores the range and sends the whole file)
+size_t probe_body_callback(void *ptr, size_t size, size_t nmemb, void *userdata) {
+    (void)ptr;
+    size_t total = size * nmemb;
+    ServerInfo *info = (ServerInfo *)userdata;
+
+    info->body_bytes += total;
+    return info->body_bytes <= 1 ? total : 0;
+}
+
+
+// Asks the server for the size of the file and whether it accepts byte ranges, with a HEAD request or, if
+// use_range, with a request of the first byte of the file (Range: bytes=0-0), for the servers that reject HEAD requests
+void probe_server(const char *url, int use_range, ServerInfo *info) {
+    info->result = CURLE_FAILED_INIT;
+    info->http_code = 0;
+    info->file_size = -1;
+    info->accepts_ranges = 0;
+    info->body_bytes = 0;
+
+    CURL *curl = curl_easy_init();
+    if (!curl) {
+        return;
+    }
+    curl_easy_setopt(curl, CURLOPT_URL, url);
+    curl_easy_setopt(curl, CURLOPT_USERAGENT, USER_AGENT);
+    curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, header_callback);
+    curl_easy_setopt(curl, CURLOPT_HEADERDATA, info);
+    if (use_range) {
+        curl_easy_setopt(curl, CURLOPT_RANGE, "0-0");
+        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, probe_body_callback);
+        curl_easy_setopt(curl, CURLOPT_WRITEDATA, info);
+    } else {
+        curl_easy_setopt(curl, CURLOPT_NOBODY, 1L); // HEAD request, it doesn't download body
+    }
+
+    info->result = curl_easy_perform(curl);
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &info->http_code);
+
+    if (use_range) {
+        // The server accepts ranges if it answers with just the requested byte (206 Partial Content), and the size of
+        // the file comes in Content-Range (read by header_callback)
+        info->accepts_ranges = (info->http_code == 206);
+    }
+    // Size of the file from Content-Length: in the answer to the HEAD request, or to the range request if the server
+    // ignored the range and started sending the whole file (200 OK)
+    if (!use_range || info->http_code == 200) {
+        // 0x073700 (0x07=7, 0x37=55, 0x00=0 -> 7.55.0).
+        #if LIBCURL_VERSION_NUM >= 0x073700
+            // Struct CURLINFO_CONTENT_LENGTH_DOWNLOAD_T supported (libcurl >= 7.55.0)
+            curl_easy_getinfo(curl, CURLINFO_CONTENT_LENGTH_DOWNLOAD_T, &info->file_size);
+        #else
+            // Struct CURLINFO_CONTENT_LENGTH_DOWNLOAD_T nor supported (libcurl < 7.55.0)
+            double temp_file_size = -1.0;
+            curl_easy_getinfo(curl, CURLINFO_CONTENT_LENGTH_DOWNLOAD, &temp_file_size);
+            if (temp_file_size > 0.0) {
+                info->file_size = (curl_off_t)temp_file_size;
+            }
+        #endif
+    }
+    curl_easy_cleanup(curl);
+}
+
+
+// Whether the server answered successfully with all pcurl needs: the size of the file and support for byte ranges
+int server_ready(const ServerInfo *info) {
+    return info->http_code >= 200 && info->http_code < 300 && info->file_size > 0 && info->accepts_ranges;
 }
 
 
@@ -291,53 +377,46 @@ int main(int argc, char *argv[]) {
     // Curl initialisation
     curl_global_init(CURL_GLOBAL_ALL);
 
-    // Check that the specified server meets the necessary requirements to allow chunked downloads
-    CURL *curl = curl_easy_init();
-    if (!curl) {
-        fprintf(stderr, "Error initialising curl.\n");
-        return 1;
-    }
-
-    int accepts_ranges = 0;
-    curl_off_t file_size = -1;
-
-    curl_easy_setopt(curl, CURLOPT_URL, url);
-    curl_easy_setopt(curl, CURLOPT_NOBODY, 1L); // HEAD request, it doesn't download body
-    curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, header_callback);
-    curl_easy_setopt(curl, CURLOPT_HEADERDATA, &accepts_ranges);
-
-    CURLcode res = curl_easy_perform(curl);
-    if (res != CURLE_OK) {
-        fprintf(stderr, "Error trying to connect to server: %s\n", curl_easy_strerror(res));
-        curl_easy_cleanup(curl);
-        return 1;
-    }
-
-    // 0x073700 (0x07=7, 0x37=55, 0x00=0 -> 7.55.0).
-    #if LIBCURL_VERSION_NUM >= 0x073700
-        // Struct CURLINFO_CONTENT_LENGTH_DOWNLOAD_T supported (libcurl >= 7.55.0)
-        curl_easy_getinfo(curl, CURLINFO_CONTENT_LENGTH_DOWNLOAD_T, &file_size);
-    #else
-        // Struct CURLINFO_CONTENT_LENGTH_DOWNLOAD_T nor supported (libcurl < 7.55.0)
-        double temp_file_size = -1.0;
-        curl_easy_getinfo(curl, CURLINFO_CONTENT_LENGTH_DOWNLOAD, &temp_file_size);
-        if (temp_file_size > 0.0) {
-            file_size = (off_t) temp_file_size;
+    // Check that the specified server meets the necessary requirements to allow chunked downloads: first with a HEAD
+    // request and, if it is not enough (e.g., the server rejects HEAD requests or does not send Accept-Ranges or
+    // Content-Length), asking for the first byte of the file
+    ServerInfo info;
+    probe_server(url, 0, &info);
+    if (!server_ready(&info)) {
+        ServerInfo range_info;
+        probe_server(url, 1, &range_info);
+        if (range_info.http_code != 0 || info.http_code == 0) {
+            info = range_info; // The answer to the range request, unless only the HEAD request got an answer
         }
-    #endif
+    }
 
-    curl_easy_cleanup(curl);
+    if (info.http_code == 0) {
+        fprintf(stderr, "Error trying to connect to server: %s\n", curl_easy_strerror(info.result));
+        return 1;
+    }
 
-    if (file_size <= 0) {
+    if (info.http_code < 200 || info.http_code >= 300) {
+        const char *reason = "";
+        if (info.http_code == 429) {
+            reason = " (Too Many Requests: wait before trying again)";
+        } else if (info.http_code >= 300 && info.http_code < 400) {
+            reason = " (redirect: pcurl does not follow redirects, use the final URL)";
+        }
+        fprintf(stderr, "Error: Server answered with HTTP status %ld%s.\n", info.http_code, reason);
+        return 1;
+    }
+
+    if (info.file_size <= 0) {
         fprintf(stderr, "Error: File size cannot be determined (server doesn't specify a Content-Length field).\n");
         return 1;
     }
 
-    if (!accepts_ranges) {
-        fprintf(stderr, "Error: Server doesn't support chunked downloads (missing field Accept-Ranges: bytes).\n");
+    if (!info.accepts_ranges) {
+        fprintf(stderr, "Error: Server doesn't support chunked downloads (it doesn't accept byte ranges).\n");
         return 1;
     }
 
+    off_t file_size = (off_t)info.file_size;
     off_t chunk_size = file_size / chunks;
 
     // Format sizes into human-readable strings
