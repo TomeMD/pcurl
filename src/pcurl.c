@@ -435,7 +435,9 @@ int main(int argc, char *argv[]) {
     }
 
     // Pre-allocate file size on disk
-    printf("Pre-allocating disk space and initialising transfer...\n");
+    if (!silent_mode) {
+        printf("Pre-allocating disk space and initialising transfer...\n");
+    }
     int fd = open(filename, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) {
         perror("Error creating output file");
@@ -500,7 +502,9 @@ int main(int argc, char *argv[]) {
 
     // Verify final result
     if (global_success) {
-        printf("Download successfully completed!\n");
+        if (!silent_mode) {
+            printf("Download successfully completed!\n");
+        }
     } else {
         fprintf(stderr, "\n[ERROR] One or more chunks has failed, the final output file is incomplete or corrupted.\n");
         fprintf(stderr, "Deleting the residual file for security reasons...\n");
