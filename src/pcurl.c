@@ -10,6 +10,18 @@
 #include <curl/curl.h>
 #include <getopt.h>
 
+// User-Agent sent in every request: libcurl sends none by default, and some servers reject requests without it
+#define USER_AGENT "pcurl/1.0"
+
+// What the server answers when asked for the file before downloading it
+typedef struct {
+    CURLcode result;        // Result of the request
+    long http_code;         // HTTP status code (0 if the server did not answer)
+    curl_off_t file_size;   // Size of the file in bytes (-1 if unknown)
+    int accepts_ranges;     // 1 if the server supports byte ranges
+    size_t body_bytes;      // Bytes of body received (the range request only expects the first byte of the file)
+} ServerInfo;
+
 // Callback structure to write on disk
 typedef struct {
     int fd;
@@ -183,6 +195,7 @@ void *download_chunk(void *arg) {
     snprintf(range_str, sizeof(range_str), "%ld-%ld", data->start, data->end);
 
     curl_easy_setopt(curl, CURLOPT_URL, data->url); // URL
+    curl_easy_setopt(curl, CURLOPT_USERAGENT, USER_AGENT); // Some servers reject requests without User-Agent
     curl_easy_setopt(curl, CURLOPT_RANGE, range_str); // Range of bytes to download
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_callback); // Function used to write retrieved bytes
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &winfo); // Structure with the output file info (fd and offset)
