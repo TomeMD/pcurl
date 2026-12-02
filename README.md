@@ -51,8 +51,10 @@ Usage example: Download Apache Hadoop using twice as many chunks as there are th
 
 ```shell
 CHUNKS=$(( $(nproc) * 2 ))
-pcurl "https://archive.apache.org/dist/hadoop/core/hadoop-2.9.2/hadoop-2.9.2.tar.gz" "hadoop-2.9.2.tar.gz" $CHUNKS
+pcurl -u "https://archive.apache.org/dist/hadoop/core/hadoop-2.9.2/hadoop-2.9.2.tar.gz" -o "hadoop-2.9.2.tar.gz" -c $CHUNKS
 ```
+
+The server must report the size of the file and accept byte ranges. `pcurl` checks it with a `HEAD` request or, if the server rejects `HEAD` requests, by asking for the first byte of the file (`Range: bytes=0-0`). Its requests carry the User-Agent `pcurl/1.0`, since some servers reject requests without one. Redirects are not followed, so use the final URL of the file.
 
 
 
